@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Secret Santa</title>
+<style>
+  :root { --bg:#0f1a14; --card:#17261d; --line:#26402f; --text:#eef5ee; --dim:#93ad9a; --red:#e4474b; --gold:#f3c969; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; padding:env(safe-area-inset-top) 16px 48px; }
+  main { max-width:520px; margin:0 auto; }
+  h1 { font-size:26px; margin:28px 0 4px; }
+  h2 { font-size:13px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0 0 12px; }
+  .sub { color:var(--dim); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; margin-bottom:18px; }
+  .gift { border-color:var(--red); background:linear-gradient(160deg,#2a1d1d,var(--card)); }
+  .reveal { width:100%; background:var(--red); color:#fff; border:0; border-radius:12px; padding:16px; font-size:17px; font-weight:600; }
+  .who { font-size:30px; font-weight:700; color:var(--gold); margin:0 0 4px; }
+  .item { display:flex; gap:10px; align-items:flex-start; padding:12px 0; border-top:1px solid var(--line); }
+  .item:first-of-type { border-top:0; }
+  .item .body { flex:1; min-width:0; word-break:break-word; }
+  .item a { color:var(--gold); font-size:14px; }
+  .note { color:var(--dim); font-size:14px; }
+  .del { background:none; border:0; color:var(--dim); font-size:22px; line-height:1; padding:0 4px; cursor:pointer; }
+  input { width:100%; background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:10px; padding:12px; font-size:16px; margin-bottom:8px; }
+  .add { width:100%; background:var(--gold); color:#2b2100; border:0; border-radius:10px; padding:13px; font-size:16px; font-weight:600; }
+  .empty { color:var(--dim); margin:0; }
+  .center { text-align:center; margin-top:30vh; color:var(--dim); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main id="app"><p class="center">loading…</p></main>
+<script src="config.js"></script>
+<script>
+const token = new URLSearchParams(location.search).get('t');
+const app = document.getElementById('app');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : '');
+let state;
+
+async function rpc(fn, args) {
+  const r = await fetch(`${window.SANTA.url}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: window.SANTA.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  if (!r.ok) throw new Error(await r.text());
+  return r.status === 204 ? null : r.json();
+}
+
+const itemHtml = (w, deletable) => `
+  <div class="item" data-id="${esc(w.id)}">
+    <div class="body">
+      <div>${esc(w.item)}</div>
+      ${w.note ? `<div class="note">${esc(w.note)}</div>` : ''}
+      ${safeUrl(w.url) ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">view link ↗</a>` : ''}
+    </div>
+    ${deletable ? `<button class="del" aria-label="remove" data-del="${esc(w.id)}">×</button>` : ''}
+  </div>`;
+
+function render() {
+  const g = state.giftee;
+  app.innerHTML = `
+    <h1>🎅 hey ${esc(state.name)}</h1>
+    <p class="sub">budget is 60. gifts get opened together on the 19th.</p>
+
+    <div class="card gift">
+      <h2>your secret santa match</h2>
+      ${g ? `
+        <button class="reveal" id="reveal">tap to reveal</button>
+        <div id="revealed" hidden>
+          <p class="who">${esc(g.name)}</p>
+          <h2 style="margin-top:16px">their wish list</h2>
+          ${g.wishes.length ? g.wishes.map((w) => itemHtml(w, false)).join('') : '<p class="empty">nothing added yet, check back soon.</p>'}
+        </div>` : '<p class="empty">the draw hasnt happened yet.</p>'}
+    </div>
+
+    <div class="card">
+      <h2>my wish list</h2>
+      <p class="note" style="margin-top:0">only the person who drew you can see this.</p>
+      <div id="mine">${state.mine.length ? state.mine.map((w) => itemHtml(w, true)).join('') : '<p class="empty">nothing yet.</p>'}</div>
+    </div>
+
+    <form class="card" id="form">
+      <h2>add something</h2>
+      <input name="item" placeholder="what do you want?" maxlength="200" required>
+      <input name="url" placeholder="link (optional)" inputmode="url" maxlength="500">
+      <input name="note" placeholder="size, color, etc (optional)" maxlength="300">
+      <button class="add">add to my list</button>
+    </form>`;
+
+  const rv = document.getElementById('reveal');
+  if (rv) rv.onclick = () => { rv.hidden = true; document.getElementById('revealed').hidden = false; };
+  document.getElementById('form').onsubmit = onAdd;
+  app.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => onDel(b.dataset.del)));
+}
+
+async function onAdd(e) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('.add');
+  btn.disabled = true;
+  try {
+    state.mine.push(await rpc('santa_add', { t: token, p_item: f.item.value, p_url: f.url.value, p_note: f.note.value }));
+    keepReveal();
+  } catch { btn.disabled = false; alert('couldnt save, try again'); }
+}
+
+async function onDel(id) {
+  try {
+    await rpc('santa_del', { t: token, wid: id });
+    state.mine = state.mine.filter((w) => w.id !== id);
+    keepReveal();
+  } catch { alert('couldnt remove, try again'); }
+}
+
+function keepReveal() {
+  const open = document.getElementById('revealed') && !document.getElementById('revealed').hidden;
+  render();
+  if (open) document.getElementById('reveal').click();
+}
+
+(async () => {
+  if (!token) { app.innerHTML = '<p class="center">use the personal link you were sent.</p>'; return; }
+  try {
+    state = await rpc('santa_me', { t: token });
+    render();
+  } catch { app.innerHTML = '<p class="center">this link isnt valid. ask for a new one.</p>'; }
+})();
+</script>
+</body>
+</html>
